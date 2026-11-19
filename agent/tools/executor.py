@@ -16,6 +16,15 @@ from agent.tools.system import (
     adjust_volume
 )
 from agent.tools.base import tool_response
+from agent.tools.workspace_tools import (
+    create_google_doc,
+    write_to_google_doc,
+    style_google_doc_text,
+    format_google_doc_paragraph,
+    format_google_doc_list,
+    edit_google_doc_content,
+    insert_google_doc_table,
+)
 
 
 class ToolExecutor:
@@ -40,6 +49,13 @@ class ToolExecutor:
             "set_brightness": self._exec_brightness,
             "join_meet": self._exec_join_meet,
             "adjust_volume": self._exec_adjust_volume,
+            "create_google_doc": self._exec_create_google_doc,
+            "write_google_doc": self._exec_write_google_doc,
+            "style_google_doc_text": self._exec_style_google_doc_text,
+            "format_google_doc_paragraph": self._exec_format_google_doc_paragraph,
+            "format_google_doc_list": self._exec_format_google_doc_list,
+            "edit_google_doc_content": self._exec_edit_google_doc_content,
+            "insert_google_doc_table": self._exec_insert_google_doc_table,
         }
 
     def execute_plan(self, plan: Plan) -> List[Dict[str, Any]]:
@@ -57,7 +73,7 @@ class ToolExecutor:
 
         if level == SafetyLevel.BLOCKED:
             print(f"\n[SAFETY BLOCKED]: {reason}")
-            return {"success": False, "status": "BLOCKED", "message": reason, "data": None}
+            return {"success": False, "status": "BLOCKED", "message": f"[SAFETY BLOCKED] {reason}", "data": None}
 
         if level == SafetyLevel.CONFIRM_REQUIRED:
             confirmed = self.safety.request_confirmation(reason)
@@ -151,3 +167,83 @@ class ToolExecutor:
         action = step.params.get("action") or step.target or "up"
         level = step.params.get("level")
         return adjust_volume(action=action, level=level)
+
+    def _exec_create_google_doc(self, step: ActionStep) -> Dict[str, Any]:
+        title = step.params.get("title") or step.target or "Untitled Document"
+        result_message = create_google_doc(title)
+        if "Failed" in result_message:
+            return tool_response(False, result_message)
+        url_start = result_message.find("https://")
+        if url_start != -1:
+            doc_url = result_message[url_start:]
+            open_url(doc_url)
+        return tool_response(True, result_message)
+
+    def _exec_write_google_doc(self, step: ActionStep) -> Dict[str, Any]:
+        text = step.params.get("text") or step.target or ""
+        result_message = write_to_google_doc(text)
+        if "Failed" in result_message or "No active" in result_message:
+            return tool_response(False, result_message)
+        return tool_response(True, result_message)
+
+    def _exec_style_google_doc_text(self, step: ActionStep) -> Dict[str, Any]:
+        p = step.params or {}
+        result_message = style_google_doc_text(
+            font_family=p.get("font_family"),
+            font_size=p.get("font_size"),
+            bold=p.get("bold"),
+            italic=p.get("italic"),
+            underline=p.get("underline"),
+            color=p.get("color"),
+        )
+        if "Failed" in result_message:
+            return tool_response(False, result_message)
+        return tool_response(True, result_message)
+
+    def _exec_format_google_doc_paragraph(self, step: ActionStep) -> Dict[str, Any]:
+        p = step.params or {}
+        result_message = format_google_doc_paragraph(
+            heading=p.get("heading"),
+            alignment=p.get("alignment"),
+            border_style=p.get("border_style"),
+            border_color=p.get("border_color"),
+            scope=p.get("scope", "last"),
+        )
+        if "Failed" in result_message:
+            return tool_response(False, result_message)
+        return tool_response(True, result_message)
+
+    def _exec_format_google_doc_list(self, step: ActionStep) -> Dict[str, Any]:
+        p = step.params or {}
+        result_message = format_google_doc_list(
+            list_type=p.get("list_type", "bullet"),
+            items=p.get("items"),
+            scope=p.get("scope", "last"),
+        )
+        if "Failed" in result_message:
+            return tool_response(False, result_message)
+        return tool_response(True, result_message)
+
+    def _exec_edit_google_doc_content(self, step: ActionStep) -> Dict[str, Any]:
+        p = step.params or {}
+        result_message = edit_google_doc_content(
+            operation=p.get("operation", "replace"),
+            find_text=p.get("find_text"),
+            replace_text=p.get("replace_text"),
+            match_case=p.get("match_case", False),
+        )
+        if "Failed" in result_message:
+            return tool_response(False, result_message)
+        return tool_response(True, result_message)
+
+    def _exec_insert_google_doc_table(self, step: ActionStep) -> Dict[str, Any]:
+        p = step.params or {}
+        result_message = insert_google_doc_table(
+            rows=p.get("rows", 2),
+            columns=p.get("columns", 2),
+            headers=p.get("headers"),
+            data=p.get("data"),
+        )
+        if "Failed" in result_message:
+            return tool_response(False, result_message)
+        return tool_response(True, result_message)

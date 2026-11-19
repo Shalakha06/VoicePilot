@@ -22,7 +22,14 @@ ActionType = Literal[
     "play_spotify",
     "set_brightness",
     "join_meet",
-    "adjust_volume"
+    "adjust_volume",
+    "create_google_doc",
+    "write_google_doc",
+    "style_google_doc_text",
+    "format_google_doc_paragraph",
+    "format_google_doc_list",
+    "edit_google_doc_content",
+    "insert_google_doc_table"
 ]
 
 

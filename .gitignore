@@ -1,10 +1,20 @@
-﻿venv/
-.venv/
-__pycache__/
-*.pyc
+﻿# Secrets, OAuth tokens & session state
 .env
-screenshots/
+token.json
+credentials.json
+.last_doc.json
+
+# Python & virtual environment
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Whisper / model / media / runtime artifacts
+*.bin
+*.pt
 *.wav
 *.mp3
-.cache/
-.vscode/
+*.png
+*.jpg

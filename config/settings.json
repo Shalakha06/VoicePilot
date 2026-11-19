@@ -1,0 +1,28 @@
+{
+  "system": {
+    "offline_only": false,
+    "dry_run": false,
+    "dashboard_host": "127.0.0.1",
+    "dashboard_port": 8000
+  },
+  "speech": {
+    "stt_model_size": "base.en",
+    "dictation_model_size": "small.en",
+    "stt_device": "cpu",
+    "stt_compute_type": "int8",
+    "sample_rate": 16000,
+    "mic_device_index": null,
+    "wakeword_model": "hey_jarvis",
+    "wakeword_threshold": 0.5,
+    "tts_rate": 180,
+    "tts_volume": 1.0
+  },
+  "llm": {
+    "llm_base_url": "https://api.groq.com/openai/v1",
+    "llm_model": "llama-3.3-70b-versatile",
+    "ollama_url": "http://127.0.0.1:11434",
+    "ollama_model": "qwen2.5:3b",
+    "vision_model": "llama-3.2-11b-vision-preview",
+    "timeout_seconds": 4.0
+  }
+}

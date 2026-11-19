@@ -27,8 +27,8 @@ def get_real_mic_device() -> int:
 
 
 class SpeechToText:
-    def __init__(self, model_size: str = "base.en"):
-        print("[STT] Initializing Faster-Whisper (base.en)...")
+    def __init__(self, model_size: str = "small.en"):
+        print(f"[STT] Initializing Faster-Whisper ({model_size})...")
         self.sample_rate = 16000
         self.device_index = get_real_mic_device()
         self.whisper = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=4)
