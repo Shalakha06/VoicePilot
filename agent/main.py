@@ -1,12 +1,13 @@
 """
 VoicePilot Main Runtime Orchestrator (Direct Terminal Engine)
 Bridges STT -> Brain/LLM -> Memory -> Safety -> Tool Execution -> TTS.
-Refactored for Phase 1 with EventBus, StateMachine, SQLite Audit, and safe ordering.
+Supports continuous multi-turn conversation after a single 'Hey VoicePilot' wake trigger.
 """
 import argparse
 import logging
 import signal
 import sys
+import threading
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -35,17 +36,24 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(na
 logger = logging.getLogger("VoicePilot")
 
 EXIT_PHRASES = {"exit voicepilot", "quit voicepilot", "shut down voicepilot"}
+SLEEP_PHRASES = {"go to sleep", "stop listening", "sleep voicepilot", "standby"}
 
 
-def print_banner():
-    banner = """
+def print_banner(mode: str):
+    if mode == "wake":
+        instructions = """ [1] Say 'Hey VoicePilot' ONCE to start a continuous conversation.
+ [2] Speak each command and press ENTER when done (no need to repeat wake word).
+ [3] Say 'go to sleep' to pause listening, or 'exit voicepilot' to quit."""
+    else:
+        instructions = """ [1] Press ENTER to speak.
+ [2] Say your command clearly at your own pace.
+ [3] Press ENTER to stop recording and execute."""
+
+    banner = f"""
 ============================================================
              VOICEPILOT: AUTONOMOUS DESKTOP AGENT            
 ============================================================
- [1] Press ENTER to speak.
- [2] Say your command clearly at your own pace.
- [3] Press ENTER to stop recording and execute.
- [*] Say 'exit voicepilot' or 'quit voicepilot' to shut down.
+{instructions}
 ============================================================
 """
     print(banner)
@@ -65,7 +73,7 @@ def setup_event_logging():
 
 def main():
     parser = argparse.ArgumentParser(description="VoicePilot Desktop Voice Assistant")
-    parser.add_argument("--mode", choices=["ptt", "wake"], default="ptt", help="Execution mode (default: ptt)")
+    parser.add_argument("--mode", choices=["ptt", "wake"], default="wake", help="Execution mode (default: wake)")
     parser.add_argument("--dashboard", action="store_true", help="Launch background web dashboard")
     parser.add_argument("--dry-run", action="store_true", help="Simulate execution without modifying OS")
     args = parser.parse_args()
@@ -75,8 +83,6 @@ def main():
         config.system.dry_run = True
 
     setup_event_logging()
-    shutdown_event = None
-    import threading
     shutdown_event = threading.Event()
 
     def handle_sigint(sig, frame):
@@ -103,10 +109,13 @@ def main():
         memory = ShortTermMemory(max_turns=5)
     except Exception as e:
         print(f"\n[FATAL] Subsystem initialization failed: {e}")
-        tts.shutdown()
+        if hasattr(tts, "shutdown"):
+            tts.shutdown()
         sys.exit(1)
 
-    print_banner()
+    use_wake_word = args.mode == "wake"
+    is_awake = False
+    print_banner(args.mode)
 
     while not shutdown_event.is_set():
         turn_id = str(uuid.uuid4())[:8]
@@ -119,34 +128,57 @@ def main():
         latencies: Dict[str, float] = {}
 
         try:
-            # 1. Capture speech (Push-to-Talk)
+            # 1. Capture speech (Wakes once on 'Hey VoicePilot', then stays awake across turns)
             state_machine.transition_to(AgentState.LISTENING, reason="Awaiting user speech")
             t_listen_start = time.time()
 
             try:
-                raw_command = stt.listen_and_transcribe()
+                raw_command = stt.listen_and_transcribe(
+                    use_wake_word=use_wake_word,
+                    require_wake=(use_wake_word and not is_awake),
+                    stop_event=shutdown_event,
+                )
             except Exception as e:
                 logger.error(f"[STT Error] {e}")
                 state_machine.reset_to_idle(reason="STT exception")
                 continue
+
+            if shutdown_event.is_set():
+                break
+
+            if use_wake_word and not is_awake:
+                is_awake = True
 
             state_machine.transition_to(AgentState.TRANSCRIBING, reason="Transcribing audio")
             latencies["stt_ms"] = round((time.time() - t_listen_start) * 1000, 1)
 
             user_command = raw_command.strip() if raw_command else ""
             if not user_command:
-                print("[VoicePilot] No clear speech detected. Try again.")
+                print("[VoicePilot] No clear speech detected. Still listening...")
                 state_machine.reset_to_idle(reason="Empty audio transcript")
                 continue
 
             print(f"\n[USER COMMAND]: \"{user_command}\"")
             event_bus.publish(EVENT_TRANSCRIPT, {"turn_id": turn_id, "command": user_command})
 
+            clean_cmd = user_command.lower().rstrip(".!?").strip()
+
+            # Check sleep phrase (returns to wake-word standby without quitting)
+            if use_wake_word and clean_cmd in SLEEP_PHRASES:
+                is_awake = False
+                state_machine.transition_to(AgentState.SPEAKING, reason="Entering wake-word standby")
+                tts.speak("Going to sleep. Say Hey VoicePilot whenever you need me.")
+                if hasattr(stt, "set_cooldown"):
+                    stt.set_cooldown(1.2)
+                state_machine.reset_to_idle(reason="Standby mode")
+                continue
+
             # Check shutdown phrase
-            clean_cmd = user_command.lower().rstrip(".").strip()
             if clean_cmd in EXIT_PHRASES:
                 state_machine.transition_to(AgentState.SPEAKING, reason="User requested shutdown")
                 tts.speak("Shutting down VoicePilot. Goodbye.")
+                if hasattr(stt, "set_cooldown"):
+                    stt.set_cooldown(1.2)
                 state_machine.transition_to(AgentState.IDLE, reason="Shutdown confirmed")
                 print("[SYSTEM] Session terminated by user.")
                 break
@@ -204,6 +236,8 @@ def main():
                 print(f"[VOICEPILOT]: \"{spoken_message}\"")
                 tts.speak(spoken_message)
                 latencies["tts_ms"] = round((time.time() - t_tts_start) * 1000, 1)
+                if hasattr(stt, "set_cooldown"):
+                    stt.set_cooldown(1.2)
 
             latencies["total_ms"] = round(sum(latencies.values()), 1)
             event_bus.publish(EVENT_LATENCY, {"turn_id": turn_id, "latencies": latencies})
@@ -220,6 +254,8 @@ def main():
             try:
                 state_machine.reset_to_idle(reason="Runtime anomaly")
                 tts.speak(spoken_message)
+                if hasattr(stt, "set_cooldown"):
+                    stt.set_cooldown(1.2)
             except Exception:
                 pass
         finally:
@@ -255,7 +291,8 @@ def main():
                     logger.warning(f"[AuditDB] Failed to persist audit log: {e}")
 
     # Clean shutdown
-    tts.shutdown()
+    if hasattr(tts, "shutdown"):
+        tts.shutdown()
     try:
         AudioStreamManager.get_instance().stop()
     except Exception:
