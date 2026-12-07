@@ -1,10 +1,10 @@
 """
 Google Workspace API Integration for VoicePilot.
-Handles OAuth authentication, Google Docs creation, text insertion, text styling
-(including browser-selected text without ever sending Ctrl+C to the terminal),
-paragraph formatting, bullet/numbered lists, find-replace / undo last line, tables,
-reading/summarizing active docs, templates & LLM rewrites, and Gmail sending,
-drafting, reading, and searching.
+Handles OAuth authentication (Docs, Gmail, and Calendar), Google Docs creation,
+text insertion, text styling (including browser-selected text without ever sending
+Ctrl+C to the terminal), paragraph formatting, bullet/numbered lists,
+find-replace / undo last line, tables, reading/summarizing active docs,
+templates & LLM rewrites, and Gmail sending, drafting, reading, and searching.
 """
 import base64
 import ctypes
@@ -31,7 +31,8 @@ except ImportError:  # pragma: no cover
 
 SCOPES = [
     'https://www.googleapis.com/auth/documents',
-    'https://www.googleapis.com/auth/gmail.modify'
+    'https://www.googleapis.com/auth/gmail.modify',
+    'https://www.googleapis.com/auth/calendar.events',
 ]
 
 DOC_STATE_FILE = ".last_doc.json"
@@ -213,7 +214,7 @@ def _find_substring_range(service, doc_id: str, snippet: str) -> Optional[Tuple[
 
 
 def authenticate_google():
-    """Authenticates and caches OAuth credentials for Google Docs and Gmail."""
+    """Authenticates and caches OAuth credentials for Google Docs, Gmail, and Calendar."""
     creds = None
     if os.path.exists('token.json'):
         try:

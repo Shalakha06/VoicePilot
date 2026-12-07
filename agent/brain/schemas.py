@@ -7,9 +7,13 @@ from pydantic import BaseModel, Field
 ActionType = Literal[
     "launch_app",
     "terminate_app",
+    "close_tab",
     "open_url",
     "search_web",
     "capture_screen",
+    "describe_screen",
+    "check_timers_and_meetings",
+    "add_whatsapp_contact",
     "type_text",
     "press_key",
     "general_response",

@@ -1,11 +1,13 @@
 """
 LLM Client bridge for VoicePilot.
 Uses raw HTTP via requests for complete independence from external vendor SDKs.
-Supports non-fatal offline initialization when API key is missing or invalid.
+Supports non-fatal offline initialization and automatic model fallback on HTTP 429 rate limits.
 """
 import json
 import logging
 import os
+import time
+from typing import List
 import requests
 from dotenv import load_dotenv
 from agent.brain.prompts import build_system_prompt
@@ -18,7 +20,13 @@ load_dotenv(override=True)
 
 BASE_URL = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 API_KEY = os.getenv("LLM_API_KEY", "").strip()
-MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-20b").strip()
+MODEL = os.getenv("LLM_MODEL", "llama-3.1-8b-instant").strip()
+
+FALLBACK_MODELS: List[str] = [
+    "llama-3.1-8b-instant",
+    "llama-3.3-70b-versatile",
+    "openai/gpt-oss-20b",
+]
 
 
 class LLMBrain:
@@ -27,7 +35,7 @@ class LLMBrain:
     def __init__(self):
         self.base_url = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
         self.api_key = os.getenv("LLM_API_KEY", "").strip()
-        self.model = os.getenv("LLM_MODEL", "openai/gpt-oss-20b").strip()
+        self.model = os.getenv("LLM_MODEL", "llama-3.1-8b-instant").strip()
 
         # Non-fatal initialization: if key is invalid/missing, start in offline mode
         if not self.api_key or "your_api_key_here" in self.api_key or len(self.api_key) < 10:
@@ -43,10 +51,17 @@ class LLMBrain:
                 "Content-Type": "application/json"
             }
 
+    def _candidate_models(self) -> List[str]:
+        ordered: List[str] = []
+        for m in [self.model] + FALLBACK_MODELS:
+            if m and m not in ordered:
+                ordered.append(m)
+        return ordered
+
     def plan(self, user_command: str, context: str = "") -> Plan:
         """
         Sends user command and conversation context to LLM and validates output schema.
-        Falls back cleanly if in offline mode or if network fails.
+        Automatically switches to fallback models if Groq returns HTTP 429 rate limits.
         """
         if self.mode == "offline":
             return Plan(
@@ -56,39 +71,51 @@ class LLMBrain:
             )
 
         system_content = build_system_prompt(context)
+        last_error: Exception = RuntimeError("No models available.")
 
-        payload = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": system_content},
-                {"role": "user", "content": user_command}
-            ],
-            "temperature": 0.1,
-            "response_format": {"type": "json_object"}
-        }
+        for candidate_model in self._candidate_models():
+            payload = {
+                "model": candidate_model,
+                "messages": [
+                    {"role": "system", "content": system_content},
+                    {"role": "user", "content": user_command}
+                ],
+                "temperature": 0.1,
+                "response_format": {"type": "json_object"}
+            }
 
-        try:
-            response = requests.post(
-                self.endpoint,
-                headers=self.headers,
-                json=payload,
-                timeout=15
-            )
+            try:
+                response = requests.post(
+                    self.endpoint,
+                    headers=self.headers,
+                    json=payload,
+                    timeout=15
+                )
 
-            logger.info(f"[LLM] Status Code: {response.status_code}")
+                logger.info(f"[LLM] Model={candidate_model} Status Code: {response.status_code}")
 
-            if response.status_code != 200:
-                logger.error(f"[LLM] Server returned HTTP {response.status_code}")
-                response.raise_for_status()
+                if response.status_code == 429:
+                    logger.warning(f"[LLM] Rate-limited (429) on '{candidate_model}'. Switching to fallback model...")
+                    time.sleep(0.4)
+                    last_error = RuntimeError(f"HTTP 429 Too Many Requests on {candidate_model}")
+                    continue
 
-            raw_content = response.json()["choices"][0]["message"]["content"]
-            parsed_json = json.loads(raw_content)
-            validated_plan = Plan(**parsed_json)
-            return validated_plan
+                if response.status_code != 200:
+                    logger.error(f"[LLM] Server returned HTTP {response.status_code} on '{candidate_model}'")
+                    response.raise_for_status()
 
-        except requests.exceptions.RequestException as e:
-            logger.error(f"[LLM] Network failure: {e}")
-            raise RuntimeError(f"[LLM] Network or API failure: {str(e)}")
-        except (json.JSONDecodeError, Exception) as e:
-            logger.error(f"[LLM] Response parse failure: {e}")
-            raise ValueError(f"[LLM] Validation failed on response: {str(e)}")
+                raw_content = response.json()["choices"][0]["message"]["content"]
+                parsed_json = json.loads(raw_content)
+                validated_plan = Plan(**parsed_json)
+                return validated_plan
+
+            except requests.exceptions.RequestException as e:
+                logger.warning(f"[LLM] Network/API error on '{candidate_model}': {e}")
+                last_error = RuntimeError(f"[LLM] Network or API failure: {str(e)}")
+                continue
+            except (json.JSONDecodeError, Exception) as e:
+                logger.warning(f"[LLM] Response parse/validation error on '{candidate_model}': {e}")
+                last_error = ValueError(f"[LLM] Validation failed on response: {str(e)}")
+                continue
+
+        raise last_error
