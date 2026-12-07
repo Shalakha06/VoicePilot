@@ -16,6 +16,8 @@ except ImportError:  # pragma: no cover
 # Add contact aliases with 10-digit Indian numbers or full country-code digits
 WHATSAPP_CONTACTS: Dict[str, str] = {
     # Example: "dhruti": "919876543210",
+    "dhruti": "+91 94226 22990",
+    "self": "+91 9307863249",
 }
 
 
